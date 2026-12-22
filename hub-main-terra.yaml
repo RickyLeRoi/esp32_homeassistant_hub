@@ -221,14 +221,15 @@ web_server:
 # logs: overrides the level per component, useful to silence
 #   very noisy subsystems.
 logger:
-  level: VERBOSE
+  # 20261221 ** RG #verbose_log_overhead
+  level: DEBUG
   baud_rate: 115200
   logs:
     # WiFi is very noisy: keep it at WARN
     wifi: WARN
     # Sensors update frequently: avoid log flooding
     sensor: WARN
-    micro_wake_word: VERBOSE   # diagnostics: show audio processing and state changes
+    micro_wake_word: DEBUG     # diagnostics: show audio processing and state changes
 
 # ── HOME ASSISTANT API ───────────────────────────────────────
 # Allows Home Assistant to connect to the ESP.
