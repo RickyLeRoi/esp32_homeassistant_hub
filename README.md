@@ -19,9 +19,9 @@ A fully local smart home hub built on **ESPHome** that integrates voice control,
 
 | File | Chip | Role |
 |---|---|---|
-| `hub_main.yaml` | ESP32-S3 N16R8 | Main hub: wake word, voice assistant, BLE proxy, BME280, BH1750, SSD1306, MAX98357A, INMP441 |
-| `hub_thread_node.yaml` | ESP32-C6 | Thread node: SHT31 over UART → S3 |
-| `hub-espectre-c3.yaml` | ESP32-C3 | Presence detection via WiFi CSI (ESPectre) |
+| `hub-main-terra.yaml`, `hub-main-taverna.yaml` | ESP32-S3 N16R8 | Main hub: wake word, voice assistant, BLE proxy, BME280, BH1750, SSD1306, MAX98357A, INMP441 |
+| `hub-thread-terra.yaml`, `hub-thread-taverna.yaml` | ESP32-C6 | Thread node: SHT31 over UART → S3 |
+| `hub-espectre.yaml` | ESP32-C3 | Presence detection via WiFi CSI (ESPectre) |
 | `switchbot.cpp` | Any ESP32 | SwitchBot BLE → MQTT bridge (Arduino/PlatformIO, optional) |
 
 ---
@@ -274,6 +274,8 @@ ota_password: "YourOTAPassword"
 
 > `secrets.yaml` is already in `.gitignore` — it will never be committed.
 
+Each main hub reads the sensors of one Thread node: `thread_node` in `hub-main-<room>.yaml` must be the `device_name` of the C6 wired to it.
+
 ---
 
 ## Build and install
@@ -284,13 +286,13 @@ With the ESP32 connected via USB:
 
 ```powershell
 # Main hub (S3)
-.venv\Scripts\python -m esphome run hub_main.yaml
+.venv\Scripts\python -m esphome run hub-main-terra.yaml
 
 # Thread node (C6)
-.venv\Scripts\python -m esphome run hub_thread_node.yaml
+.venv\Scripts\python -m esphome run hub-thread-terra.yaml
 
 # Presence node (C3)
-.venv\Scripts\python -m esphome run hub-espectre-c3.yaml
+.venv\Scripts\python -m esphome run hub-espectre.yaml
 ```
 
 `run` compiles, flashes, and opens the serial monitor in one command.
@@ -319,7 +321,7 @@ If the serial output stays silent, **press the RESET button once** to reboot the
 ### Compile only (without flashing)
 
 ```powershell
-.venv\Scripts\python -m esphome compile hub_main.yaml
+.venv\Scripts\python -m esphome compile hub-main-terra.yaml
 ```
 
 ### OTA updates (Over The Air)
@@ -327,13 +329,19 @@ If the serial output stays silent, **press the RESET button once** to reboot the
 After the first USB flash, no cable is needed. ESPHome discovers the device on the network via mDNS:
 
 ```powershell
-.venv\Scripts\python -m esphome run hub_main.yaml
+.venv\Scripts\python -m esphome run hub-main-terra.yaml
 ```
+
+The Thread node (C6) has no WiFi in its configuration: it can only be flashed via USB.
+
+### Web page
+
+Each hub serves a page on port 80 with entities, live logs and firmware upload. Log in with user `admin` and the `ota_password` from `secrets.yaml`. The page is plain HTTP: use it only on a network you trust.
 
 ### Monitor logs in real time
 
 ```powershell
-.venv\Scripts\python -m esphome logs hub_main.yaml
+.venv\Scripts\python -m esphome logs hub-main-terra.yaml
 ```
 
 ---
@@ -345,7 +353,7 @@ ESPHome keeps a compilation cache under `.esphome/`. After significant configura
 ### Clean a single device's cache
 
 ```powershell
-.venv\Scripts\python -m esphome clean hub_main.yaml
+.venv\Scripts\python -m esphome clean hub-main-terra.yaml
 ```
 
 Removes only the build directory for the specified device. Downloaded toolchains and libraries are preserved, so the next build is faster than a full clean.
@@ -353,7 +361,7 @@ Removes only the build directory for the specified device. Downloaded toolchains
 ### Full clean (clean-all)
 
 ```powershell
-.venv\Scripts\python -m esphome clean-all hub_main.yaml
+.venv\Scripts\python -m esphome clean-all hub-main-terra.yaml
 ```
 
 Removes **everything** under `.esphome/build/` for that device, including all generated sources and compiled objects. The next compilation starts from scratch and will be slower, but guarantees a consistent state.
@@ -368,7 +376,7 @@ Removes **everything** under `.esphome/build/` for that device, including all ge
 
 ## Troubleshooting: ESP32-C3 / ESPectre build failures
 
-This section documents real issues encountered when building `hub-espectre-c3.yaml` with ESPHome 2026.x + PlatformIO + ESP-IDF 5.5 on Windows.
+This section documents real issues encountered when building `hub-espectre.yaml` with ESPHome 2026.x + PlatformIO + ESP-IDF 5.5 on Windows.
 
 ### 1. `Failed to install Python dependencies (exit code: 2)`
 
@@ -432,10 +440,10 @@ followed by `component_requires.temp.cmake not found`.
 
 ```powershell
 # First run will fail at CMake configure
-.venv\Scripts\python -m esphome compile hub-espectre-c3.yaml
+.venv\Scripts\python -m esphome compile hub-espectre.yaml
 
 # Second run succeeds, using the cached compiler info
-.venv\Scripts\python -m esphome compile hub-espectre-c3.yaml
+.venv\Scripts\python -m esphome compile hub-espectre.yaml
 ```
 
 > Do **not** run `esphome clean` between the two attempts — it would wipe the CMake cache files that make the second run work.
@@ -524,9 +532,9 @@ These disable the power management features that cause the C3 to drop the associ
 
 ```
 esp32_hub/
-├── hub_main.yaml           # S3 hub: voice, BLE proxy, sensors, display
-├── hub_thread_node.yaml    # C6 node: UART → S3 bridge
-├── hub-espectre-c3.yaml    # C3 node: WiFi CSI presence detection
+├── hub-main-<room>.yaml    # S3 hub: voice, BLE proxy, sensors, display
+├── hub-thread-<room>.yaml  # C6 node: UART → S3 bridge
+├── hub-espectre.yaml       # C3 node: WiFi CSI presence detection
 ├── switchbot.cpp           # SwitchBot BLE→MQTT bridge (PlatformIO)
 ├── hub_includes.h          # C++ headers for ESPHome lambdas
 ├── esp32_buttons.yaml      # Button definitions (reference/include)

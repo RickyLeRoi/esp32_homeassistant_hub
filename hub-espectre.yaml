@@ -86,6 +86,11 @@ web_server:
   port: 80
   version: 2
   log: true   # include live log stream in the web UI
+  # 20261230 ** RG #web_ota_auth: captive_portal turns on firmware upload from this page, which
+  # ignores the ota password below. Same password on purpose: no extra key in secrets.yaml.
+  auth:
+    username: admin
+    password: !secret ota_password
 
 logger:
   level: DEBUG

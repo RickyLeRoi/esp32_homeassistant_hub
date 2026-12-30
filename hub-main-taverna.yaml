@@ -24,6 +24,8 @@
 substitutions:
   device_name: hub-main-taverna
   friendly_name: "Hub - Main Taverna"
+  # esphome.name of the C6 wired to this hub (see hub-thread-taverna.yaml)
+  thread_node: hub-thread-taverna
 
 # ── ESPHOME BASE CONFIG ──────────────────────────────────────
 # "name" is the mDNS name: the device will be reachable as
@@ -87,7 +89,12 @@ esphome:
                    (unsigned)(esp_get_minimum_free_heap_size() / 1024));
           ESP_LOGI("hub", "╚═══════════════════════════════════════════════════╝");
       - script.execute: led_stato_riposo    # blue breathing LED
-      - micro_wake_word.start:              # start wake word listening
+      # 20261230 ** RG #dnd_after_reboot: DND is restored at boot, the microphone must stay off
+      - if:
+          condition:
+            switch.is_off: sw_dnd
+          then:
+            - micro_wake_word.start:        # start wake word listening
       - script.execute: valuta_display      # adjust OLED brightness
       - script.execute: ble_delayed_start   # start BLE scan after 15s
 
@@ -211,6 +218,11 @@ web_server:
   port: 80
   version: 2
   log: true
+  # 20261230 ** RG #web_ota_auth: captive_portal turns on firmware upload from this page, which
+  # ignores the ota password below. Same password on purpose: no extra key in secrets.yaml.
+  auth:
+    username: admin
+    password: !secret ota_password
 
 # ── LOGGER ───────────────────────────────────────────────────
 # Prints messages to the serial port and via the ESPHome API.
@@ -252,7 +264,7 @@ api:
 # ── OTA (Over The Air updates) ───────────────────────────────
 # Allows firmware updates over WiFi without a USB cable.
 # After the first USB flash, all subsequent updates are done
-# with: esphome run hub_main.yaml
+# with: esphome run hub-main-taverna.yaml
 ota:
   - platform: esphome
     password: !secret ota_password
@@ -356,14 +368,6 @@ speaker:
     dac_type: external       # external DAC (integrated in MAX98357A)
     i2s_mode: primary        # ESP32 is the I2S bus master
 
-# ── RTTTL TONE PLAYER ───────────────────────────────────────
-# rtttl plays Ring Tone Text Transfer Language melodies through
-# hub_speaker. Used for short feedback beeps (sensor log, etc.).
-# Play with: rtttl.play: 'name:d=...,o=...,b=...:notes'
-rtttl:
-  id: rtttl_player
-  speaker: hub_speaker
-
 # ── UART → ESP32-C6 ──────────────────────────────────────────
 # UART is a point-to-point serial protocol.
 # CROSSED wiring (TX of one → RX of the other):
@@ -386,7 +390,8 @@ packet_transport:
     id: pt_from_c6
     uart_id: uart_c6
     providers:
-      - name: hub-thread-node   # = esphome.name in hub_thread_node.yaml
+      # 20261230 ** RG #thread_provider_name: data from a node with any other name is dropped
+      - name: ${thread_node}
 
 # ── ON-BOARD WS2812 RGB LED (GPIO48) ────────────────────────
 # The ESP32-S3-DevKitC-1 has a WS2812 LED directly on the PCB
@@ -482,15 +487,22 @@ script:
   - id: led_stato_riposo
     mode: single
     then:
-      - logger.log: "State: IDLE — blue breathing LED"
-      - lambda: id(hub_state) = 0;
-      - light.turn_on:
-          id: rgb_led
-          effect: eff_breath
-          red: 0%
-          green: 10%
-          blue: 100%
-          brightness: 35%
+      # 20261230 ** RG #dnd_after_reboot: WiFi and API reconnections end up here too
+      - if:
+          condition:
+            switch.is_on: sw_dnd
+          then:
+            - script.execute: led_stato_dnd
+          else:
+            - logger.log: "State: IDLE — blue breathing LED"
+            - lambda: id(hub_state) = 0;
+            - light.turn_on:
+                id: rgb_led
+                effect: eff_breath
+                red: 0%
+                green: 10%
+                blue: 100%
+                brightness: 35%
 
   # ── LISTENING: bright violet solid ─────────────────────
   - id: led_stato_ascolto
@@ -660,12 +672,12 @@ sensor:
               - script.execute: timer_inattivita
 
   # Sensors received via UART from the ESP32-C6 (Thread) node.
-  # remote_id: name of the sensor id in hub_thread_node.yaml.
+  # remote_id: name of the sensor id in hub-thread-taverna.yaml.
   # internal: false → exposes the entity to Home Assistant.
   - platform: packet_transport
-    provider: hub-thread-node
+    provider: ${thread_node}
     id: thread_temp_remote
-    remote_id: c6_temp_sensor     # id: in hub_thread_node.yaml
+    remote_id: c6_temp_sensor     # id: in hub-thread-taverna.yaml
     internal: false
     name: "Temperatura Thread Remote"
     unit_of_measurement: "°C"
@@ -673,9 +685,9 @@ sensor:
     state_class: measurement
 
   - platform: packet_transport
-    provider: hub-thread-node
+    provider: ${thread_node}
     id: thread_hum_remote
-    remote_id: c6_hum_sensor      # id: in hub_thread_node.yaml
+    remote_id: c6_hum_sensor      # id: in hub-thread-taverna.yaml
     internal: false
     name: "Umidità Thread Remote"
     unit_of_measurement: "%"
@@ -744,8 +756,8 @@ interval:
       - logger.log: "BLE: window published, list cleared"
 
   # ── SENSOR LOG ─────────────────────────────────────────────
-  # Every 5s: prints current sensor readings to the log and
-  # flashes the display at full brightness for 1s.
+  # Every 5s: prints current sensor readings to the log.
+  # 20261230 ** RG #diagnostics_left_on: removed the beep and the display at full brightness
   # Guards against nan (sensor not yet ready or hardware error).
   - interval: 5s
     then:
@@ -758,8 +770,6 @@ interval:
           if (!any_nan) {
             ESP_LOGI("hub", "[Sensori] Temp: %.1f°C  Press: %.1f hPa  Lux: %.1f",
                      t, p, l);
-            id(oled).set_brightness(1.0);   // flash to full brightness
-            id(rtttl_player).play("beep:d=32,o=5,b=180:c6,p,e6");  // short double beep
           } else {
             ESP_LOGW("hub", "[Sensori] NaN rilevato — Temp:%s Press:%s Lux:%s",
                      std::isnan(t) ? "NaN" : "OK",
@@ -810,7 +820,7 @@ button:
 
 # ── DND SWITCH ───────────────────────────────────────────────
 # Template switch: virtual switch with no physical GPIO.
-# restore_mode: RESTORE_DEFAULT_OFF => always OFF at startup.
+# restore_mode: RESTORE_DEFAULT_OFF => last state restored at startup.
 # When DND is ON: micro_wake_word stops (no wake-ups),
 # voice_assistant is interrupted if in progress.
 switch:
@@ -922,9 +932,9 @@ binary_sensor:
   # Works like a local GPIO but the signal arrives via
   # packet_transport over the UART bus.
   - platform: packet_transport
-    provider: hub-thread-node
+    provider: ${thread_node}
     id: thread_button_remote
-    remote_id: c6_test_button     # id: in hub_thread_node.yaml
+    remote_id: c6_test_button     # id: in hub-thread-taverna.yaml
     internal: false
     name: "Pulsante Thread Remote"
 
@@ -1110,7 +1120,9 @@ voice_assistant:
           not:
             voice_assistant.is_running:
       # Voice session complete: resume BLE scan.
+      # 20261230 ** RG #ble_scan_stops: without continuous it scans once and stops
       - esp32_ble_tracker.start_scan:
+          continuous: true
       - if:
           condition:
             switch.is_off: sw_dnd
@@ -1127,6 +1139,7 @@ voice_assistant:
           args: [code, message]
       # Even on error, resume BLE scan.
       - esp32_ble_tracker.start_scan:
+          continuous: true
       - if:
           condition:
             switch.is_off: sw_dnd
